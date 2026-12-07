@@ -65,4 +65,36 @@ describe("SQLJob.withConfig transport auto-inference", () => {
     });
   });
 
+describe("SQLJob.send when the transport cannot send", () => {
+  // A transport that is not connected (never connected, or its socket closed)
+  // rejects in send(). That rejection has to fail the request; it must not
+  // escape as an unhandled rejection, which ends a Node.js process, while the
+  // request itself never settles.
+
+  it("rejects a query instead of leaving an unhandled rejection", async () => {
+    const job = new SQLJob();
+
+    await expect(job.query("select * from sysibm.sysdummy1").execute()).rejects.toThrow(
+      "WebSocket is not connected"
+    );
+  });
+
+  it("rejects a CL command the same way", async () => {
+    const job = new SQLJob();
+
+    await expect(job.clcommand("DSPLIBL")).rejects.toThrow("WebSocket is not connected");
+  });
+
+  it("passes on the error of any transport and removes the listeners of the request", async () => {
+    class FailingTransport extends WebSocketTransport {
+      async send(): Promise<void> {
+        throw new Error("send failed");
+      }
+    }
+    const job = new SQLJob({}, new FailingTransport());
+
+    await expect(job.query("select * from sysibm.sysdummy1").execute()).rejects.toThrow("send failed");
+    expect(job.getRunningCount()).toBe(0);
+  });
+});
 
