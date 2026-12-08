@@ -231,8 +231,13 @@ export class SQLJob {
         reject(error);
       });
 
-      // Send the request after registering listeners
-      this.transport.send(content);
+      // Send the request after registering listeners. A transport that cannot
+      // send (e.g. its socket has closed) rejects here; that has to fail this
+      // request instead of escaping as an unhandled rejection.
+      this.transport.send(content).catch((error: Error) => {
+        removeListeners();
+        reject(error);
+      });
     });
   }
 
