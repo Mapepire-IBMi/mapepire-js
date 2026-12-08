@@ -38,6 +38,8 @@ interface PoolAddOptions {
 
 const INVALID_STATES: JobStatus[] = [JobStatus.ENDED, JobStatus.NOT_STARTED];
 
+const NO_JOB_MESSAGE = "No usable job is available in the pool.";
+
 /**
  * Represents a connection pool for managing SQL jobs.
  */
@@ -46,6 +48,12 @@ export class Pool {
    * An array of SQLJob instances managed by the pool.
    */
   private jobs: SQLJob[] = [];
+
+  /**
+   * Connections that are currently being established. Lets callers wait for a
+   * job that is on its way instead of failing while all slots are connecting.
+   */
+  private pendingConnects: Set<Promise<unknown>> = new Set();
 
   /**
    * Constructs a new Pool instance with the specified options.
@@ -131,7 +139,13 @@ export class Pool {
     }
 
     if (newSqlJob.getStatus() === "notStarted") {
-      await newSqlJob.connect(this.options.creds);
+      const connecting = newSqlJob.connect(this.options.creds);
+      this.pendingConnects.add(connecting);
+      try {
+        await connecting;
+      } finally {
+        this.pendingConnects.delete(connecting);
+      }
     }
 
     return newSqlJob;
@@ -209,6 +223,8 @@ export class Pool {
    * @returns A promise that resolves to a ready (or newly connected) job.
    */
   async waitForJob(useNewJob = false) {
+    // Drop jobs whose connection was lost (e.g. the server was restarted)
+    this.cleanup();
     const job = this.getReadyJob();
 
     if (!job) {
@@ -249,6 +265,10 @@ export class Pool {
    */
   query(sql: string, opts?: QueryOptions) {
     const job = this.getJob();
+    if (!job) {
+      // query() is synchronous so it cannot create a replacement job itself
+      throw new Error(NO_JOB_MESSAGE + " Use `await pool.waitForJob()` to obtain a job first.");
+    }
     return job.query(sql, opts);
   }
 
@@ -260,8 +280,7 @@ export class Pool {
    * @returns A promise that resolves to the result of the command execution.
    */
   execute<T>(sql: string, opts?: QueryOptions) {
-    const job = this.getJob();
-    return job.execute<T>(sql, opts);
+    return this.withJob((job) => job.execute<T>(sql, opts));
   }
 
   /**
@@ -277,16 +296,51 @@ export class Pool {
    * @returns A promise that resolves to a `Buffer` containing the raw blob bytes.
    */
   fetchBlob(blobRef: BlobRef): Promise<Buffer> {
-    const job = this.getJob();
-    return job.fetchBlob(blobRef);
+    return this.withJob((job) => job.fetchBlob(blobRef));
   }
 
   sql<T>(statementParts: TemplateStringsArray, ...parameters: BindingValue[]) {
-    const job = this.getJob();
-
     const statement = statementParts.join(`?`);
 
-    return job.execute<T>(statement, {parameters});
+    return this.withJob((job) => job.execute<T>(statement, {parameters}));
+  }
+
+  /**
+   * Runs `fn` on a job from the pool.
+   *
+   * The job is picked synchronously via {@link getJob} (exactly like before) so
+   * concurrent callers keep being spread across the pool. Only when the pool has
+   * no usable job at all (e.g. every connection was lost because the server
+   * restarted) a replacement job is created with {@link waitForJob}.
+   * Failures are always returned as a rejected promise, never thrown synchronously.
+   */
+  private withJob<R>(fn: (job: SQLJob) => Promise<R>): Promise<R> {
+    const job = this.getJob();
+    if (job) {
+      return fn(job);
+    }
+
+    return this.acquireJob().then(fn);
+  }
+
+  /**
+   * Obtains a usable job when {@link getJob} found none: creates a replacement,
+   * or, when every slot is already taken by a job that is still connecting
+   * (e.g. a burst of requests right after a server restart), waits for one of
+   * those connections to finish.
+   */
+  private async acquireJob(): Promise<SQLJob> {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const job = (await this.waitForJob()) ?? this.getJob();
+      if (job) {
+        return job;
+      }
+      if (this.pendingConnects.size === 0) {
+        break;
+      }
+      await Promise.race([...this.pendingConnects].map((p) => p.catch(() => undefined)));
+    }
+    throw new Error(NO_JOB_MESSAGE);
   }
 
   /**
