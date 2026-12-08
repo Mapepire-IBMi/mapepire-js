@@ -231,8 +231,19 @@ export class SQLJob {
         reject(error);
       });
 
-      // Send the request after registering listeners
-      this.transport.send(content);
+      // Send the request after registering listeners. A failed send (e.g. the
+      // socket was closed because the server restarted) must reject this
+      // request instead of becoming an unhandled rejection.
+      this.transport.send(content).catch((err: unknown) => {
+        removeListeners();
+        if (this.transport.isConnected()) {
+          this.status = this.getRunningCount() === 0 ? JobStatus.READY : JobStatus.BUSY;
+        } else {
+          // The connection is gone, so this job can no longer be used
+          this.status = JobStatus.ENDED;
+        }
+        reject(err instanceof Error ? err : new Error(String(err)));
+      });
     });
   }
 
@@ -330,6 +341,12 @@ export class SQLJob {
 
     // Wire up the response emitter from the transport
     this.responseEmitter = this.transport.getResponseEmitter();
+
+    // Mark the job as ended if the connection is lost (e.g. the server was
+    // restarted), so pools stop handing out a dead job.
+    this.transport.onClose?.(() => {
+      this.status = JobStatus.ENDED;
+    });
 
     // Set up error handler for WebSocket transport (backward compatibility)
     if (this.transport instanceof WebSocketTransport) {

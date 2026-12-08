@@ -334,3 +334,28 @@ test("getJob returns undefined without throwing when all jobs have ended", async
   expect(() => pool.getJob()).not.toThrow();
   expect(pool.getJob()).toBeUndefined();
 });
+
+test("pool.execute and pool.sql create a replacement job when every job has ended", async () => {
+  const pool = new Pool({ creds, maxSize: 2, startingSize: 1 });
+  const [job] = await pool.init();
+  await (job as any).dispose();
+
+  const pending = pool.execute<any>("select 1 as ONE from sysibm.sysdummy1");
+  expect(pending).toBeInstanceOf(Promise);
+  const res = await pending;
+  expect(res.success).toBe(true);
+
+  const tagged = await pool.sql<any>`select cast(${5} as integer) as V from sysibm.sysdummy1`;
+  expect(tagged.data[0].V).toBe(5);
+
+  pool.end();
+});
+
+test("pool.query throws a clear error (not a TypeError) when every job has ended", async () => {
+  const pool = new Pool({ creds, maxSize: 2, startingSize: 1 });
+  const [job] = await pool.init();
+  await (job as any).dispose();
+
+  expect(() => pool.query("select 1 from sysibm.sysdummy1")).toThrow(/No usable job/);
+  pool.end();
+});

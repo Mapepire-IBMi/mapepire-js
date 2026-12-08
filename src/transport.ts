@@ -64,6 +64,13 @@ export interface Transport {
   isConnected(): boolean;
 
   /**
+   * Registers a handler that is called when the connection is lost or closed
+   * by the remote side (e.g. the server was restarted or the process exited).
+   * @param handler - Function called once the connection is gone
+   */
+  onClose?(handler: () => void): void;
+
+  /**
    * Enables local tracing of transport data
    */
   enableTrace(): void;
@@ -82,6 +89,7 @@ export abstract class BaseTransport implements Transport {
   protected responseEmitter: EventEmitter = new EventEmitter();
   protected connected: boolean = false;
   protected isTracing: boolean = false;
+  protected closeHandler: (() => void) | undefined;
 
   abstract connect(server: DaemonServer, options?: TransportOptions): Promise<void>;
   abstract send(request: ServerRequest): Promise<void>;
@@ -93,6 +101,10 @@ export abstract class BaseTransport implements Transport {
 
   isConnected(): boolean {
     return this.connected;
+  }
+
+  onClose(handler: () => void): void {
+    this.closeHandler = handler;
   }
 
   enableTrace(): void {
@@ -136,6 +148,7 @@ export abstract class BaseTransport implements Transport {
    * @param reason - Connection close reason
    */
   protected notifyConnectionFailure(code: number, reason: string): void {
+    this.closeHandler?.();
     const events = this.responseEmitter.eventNames().filter(
       el => typeof el === "string" && el.endsWith("_conn_fail")
     );
