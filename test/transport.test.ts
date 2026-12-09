@@ -53,6 +53,36 @@ describe("SQLJob.send with a failing transport (issue #131)", () => {
   });
 });
 
+describe("SQLJob.send when the transport cannot send (issue #143)", () => {
+  // Test cases from #144 by @Frank-Hildebrandt: the same failure seen through the public API
+
+  it("rejects a query instead of leaving an unhandled rejection", async () => {
+    const job = new SQLJob();
+
+    await expect(job.query("select * from sysibm.sysdummy1").execute()).rejects.toThrow(
+      "WebSocket is not connected"
+    );
+  });
+
+  it("rejects a CL command the same way", async () => {
+    const job = new SQLJob();
+
+    await expect(job.clcommand("DSPLIBL")).rejects.toThrow("WebSocket is not connected");
+  });
+
+  it("passes on the error of any transport and removes the listeners of the request", async () => {
+    class FailingTransport extends WebSocketTransport {
+      async send(): Promise<void> {
+        throw new Error("send failed");
+      }
+    }
+    const job = new SQLJob({}, new FailingTransport());
+
+    await expect(job.query("select * from sysibm.sysdummy1").execute()).rejects.toThrow("send failed");
+    expect(job.getRunningCount()).toBe(0);
+  });
+});
+
 describe("SQLJob status when the connection is lost", () => {
   class FakeTransport extends BaseTransport {
     async connect(): Promise<void> {
@@ -92,6 +122,34 @@ describe("SQLJob status when the connection is lost", () => {
       "Fake transport is not connected"
     );
     expect(job.getStatus()).toBe("ended");
+  });
+
+  it("still marks the job ended when the caller registers its own onClose handler", async () => {
+    const transport = new FakeTransport();
+    const job = new SQLJob({}, transport);
+    await job.connect({ host: "x", user: "x", password: "x" });
+    const own = vi.fn();
+    transport.onClose(own);
+
+    transport.simulateServerRestart();
+
+    expect(own).toHaveBeenCalledTimes(1);
+    expect(job.getStatus()).toBe("ended");
+  });
+
+  it("calls every handler even if one of them throws", async () => {
+    const transport = new FakeTransport();
+    const first = vi.fn(() => {
+      throw new Error("boom");
+    });
+    const second = vi.fn();
+    transport.onClose(first);
+    transport.onClose(second);
+
+    expect(() => transport.simulateServerRestart()).not.toThrow();
+
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
   });
 });
 
