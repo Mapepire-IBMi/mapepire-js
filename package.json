@@ -29,7 +29,7 @@
   "types": "./dist/src/index.d.ts",
   "scripts": {
     "test": "vitest run --bail 5",
-    "prepare": "npx tsx scripts/downloadServer.ts",
+    "prepare": "npx tsx scripts/downloadServer.ts && npm run webpack",
     "webpack:dev": "webpack --mode none --config ./webpack.config.js",
     "webpack": "webpack --mode production --config ./webpack.config.js",
     "deploy": "npm run webpack && npm i && npm publish --access public"
