@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.2] - 2026-12-21
+
+### Fixed
+- **Pool connection loss & dead job replacement**: Fixed `Pool` to handle lost connections gracefully. `waitForJob()` now cleans up ended jobs, and `execute()`, `sql()`, and `fetchBlob()` automatically create replacement jobs when none are usable (#131).
+- **In-flight request rejection**: `SQLJob.send()` now properly rejects queries, CL commands, and custom transport promises when `transport.send()` fails instead of leaving unhandled rejections and hung promises (#131, #144).
+- **Transport `onClose` handlers**: `BaseTransport.onClose()` now maintains a list of handlers so caller-registered handlers no longer overwrite the internal `SQLJob` teardown handler, and throwing handlers do not block remaining callbacks (#144).
+- **Git ref installs**: Running `npm install github:Mapepire-IBMi/mapepire-js#<branch>` now builds the `dist/` bundle on `prepare` so `dist/index.js` is available (#131).
+- **Server download rate limits**: Added GitHub authentication token to server download script and CI workflows to avoid GitHub API rate limits (#140, #141).
+
+### Changed
+- Bumped `ws` dependency and updated development dependencies.
+
+## [1.1.1] - 2026-11-25
+
+### Added
+- **`SQLJob.getClJob()` / `ServerResponse.cl_job_id`**: Added method and response property to retrieve the remote command job identifier (#136).
+- **`SQLJob.getCmdXml()`**: Added method to fetch extended CL command definition XML from the server (#126).
+- **Auto-inference for `ssh-single` transport**: `resolveTransportType` automatically resolves `ssh-single` when SSH credentials/options are provided without explicitly specifying the transport type.
+
+### Changed
+- Updated bundled mapepire-server to 2.6.0 (#139).
+
 ## [1.1.0] - 2026-10-26
 
 ### Added
